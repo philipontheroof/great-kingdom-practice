@@ -4,6 +4,8 @@ export const BUDGET_RANGE={visits:{min:1,max:10_000_000},seconds:{min:.1,max:360
 export const BUDGET_DEFAULT={visits:1600,seconds:5};
 export const TEMPERATURE_RANGE={min:0,max:2};
 export const TEMPERATURE_DEFAULT=0.4;
+export const KOMI_RANGE={min:-81,max:81};
+export const KOMI_DEFAULT=2.5;
 
 export class PracticeControls {
  constructor(){
@@ -96,6 +98,15 @@ export function normalizeTemperature(value,{fallback=TEMPERATURE_DEFAULT}={}){
  if(!Number.isFinite(n))return fallback;
  const clamped=Math.min(TEMPERATURE_RANGE.max,Math.max(TEMPERATURE_RANGE.min,n));
  return Math.round(clamped*10)/10;
+}
+
+export function normalizeKomi(value,{fallback=KOMI_DEFAULT}={}){
+ if(value===''||value===null||value===undefined)return fallback;
+ const n=Number(value);
+ if(!Number.isFinite(n))return fallback;
+ const clamped=Math.min(KOMI_RANGE.max,Math.max(KOMI_RANGE.min,n));
+ const rounded=Math.round(clamped*1000)/1000;
+ return Object.is(rounded,-0)?0:rounded;
 }
 
 export function isProvenWinCandidate(c,result){

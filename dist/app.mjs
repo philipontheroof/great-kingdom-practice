@@ -2,7 +2,7 @@ import {newStudy,addNode,pathTo,lineThrough,importDocument,blueEvaluation,studyF
 import {facts,stateGroups,territory,canonicalState,positionPayload} from './engine.mjs?v=28';
 import {boardSvg,candidateOutcome,candidateShare,selectDisplayCandidates,passCandidateDetail} from './board.mjs?v=31';
 import {STORE,persistStudy,retryAnalysis} from './client.mjs?v=25';
-import {PracticeControls,missingNodes,normalizeBudget,analysisFloor,budgetPayload,searchRequestBudget,budgetReached,budgetLabel,BUDGET_RANGE,BUDGET_DEFAULT,TEMPERATURE_DEFAULT,normalizeTemperature,pickAiAction} from './controls.mjs?v=27';
+import {PracticeControls,missingNodes,normalizeBudget,analysisFloor,budgetPayload,searchRequestBudget,budgetReached,budgetLabel,BUDGET_RANGE,BUDGET_DEFAULT,TEMPERATURE_DEFAULT,normalizeTemperature,KOMI_DEFAULT,normalizeKomi,pickAiAction} from './controls.mjs?v=28';
 import {timelineSvg} from './timeline.mjs?v=25';
 import {LocalEngine} from './local-client.mjs?v=30';
 import {loadStaticConfig,loadStaticManifest} from './deployment.mjs?v=25';
@@ -33,7 +33,7 @@ const settings={
  territory:true,numbers:true,
  batch:{scope:'branch',target:'missing',budget:{unit:'seconds',value:1.0}},
 };
-let lastPaint=0,doc=null,config=null,analyzing=false,analysisKind=null,moving=false,analysisController=null,preview=null,graphMode='win',saveTimer=null,local=null,localModel=null,lastRuntimeStats=null,batching=false,backendReady=true,onceNode=null,placeMode='alternate',reading=null,forceAiUntilLeaf=false;
+let lastPaint=0,doc=null,config=null,analyzing=false,analysisKind=null,moving=false,analysisController=null,preview=null,graphMode='win',saveTimer=null,local=null,localModel=null,lastRuntimeStats=null,batching=false,backendReady=true,onceNode=null,placeMode='alternate',reading=null,forceAiUntilLeaf=false,pendingKomiReanalyze=false;
 const isLeafNode=(d,id)=>!d?.nodes?.some?.(n=>n.parent===id);
 function syncForcePinForNode(n=active()){if(forceAiUntilLeaf&&n&&isLeafNode(doc,n.id))forceAiUntilLeaf=false;}
 const isReading=()=>Boolean(reading);
@@ -88,13 +88,14 @@ const active=()=>{const d=currentDoc();return d?.nodes.find(n=>n.id===d.selected
 const anchorNode=()=>doc?.nodes.find(n=>n.id===(reading?.anchorId??doc?.selected));
 const backend=()=> 'local';
 const modelAvailable=()=>backendReady&&Boolean(config?.models.some(m=>m.id===doc?.model_id))&&localModel===doc?.model_id;
-const nodeAnalysis=n=>n?.analysis&&n.analysis.backend===backend()&&(!n.analysis.model||n.analysis.model.id===doc?.model_id)&&(n.analysis.search_mode||'puct')===settings.searchMode&&(n.analysis.d4_samples??1)===settings.d4Samples?n.analysis:null;
+const nodeAnalysis=n=>n?.analysis&&n.analysis.backend===backend()&&(!n.analysis.model||n.analysis.model.id===doc?.model_id)&&(n.analysis.search_mode||'puct')===settings.searchMode&&(n.analysis.d4_samples??1)===settings.d4Samples&&(!n.analysis.state_id||!n.position?.state_id||n.analysis.state_id===n.position.state_id)?n.analysis:null;
 const displayAnalysis=n=>{
  if(!n)return null;
  const a=shown.get(analysisKey(n))||nodeAnalysis(n);
  if(!a)return null;
  if(a.backend!==backend())return null;
  if(a.model&&a.model.id!==doc?.model_id)return null;
+ if(a.state_id&&n.position?.state_id&&a.state_id!==n.position.state_id)return null;
  return a;
 };
 const visibleFor=n=>Boolean(displayAnalysis(n));
@@ -115,7 +116,7 @@ async function assetJson(path){
 function library(){const v=JSON.parse(localStorage.getItem(STORE)||'[]');if(!Array.isArray(v))throw Error('저장 목록을 읽을 수 없어요.');return v;}
 function saveNow(){if(!doc)return true;try{persistStudy(localStorage,doc);if($('save-state'))$('save-state').textContent='기기에 저장됨';return true;}catch{notice('자동 저장 실패 · 내보내기로 기보를 보관해 주세요.',true);if($('save-state'))$('save-state').textContent='저장 실패';return false;}}
 function save(){clearTimeout(saveTimer);if($('save-state'))$('save-state').textContent='저장 중';saveTimer=setTimeout(saveNow,200);}
-function cancel(){controls.invalidate();analysisController?.abort();analysisController=null;local?.cancel();analyzing=false;analysisKind=null;batching=false;moving=false;preview=null;}
+function cancel(){controls.invalidate();analysisController?.abort();analysisController=null;local?.cancel();analyzing=false;analysisKind=null;batching=false;moving=false;preview=null;pendingKomiReanalyze=false;}
 function positionRequest(node=active()){return {ruleset_version:doc.ruleset_version,setup:{board:node.position.board.slice(),side_to_move:node.position.side_to_move,previous_move_was_pass:Boolean(node.position.previous_move_was_pass),komi:doc.setup.komi,result:node.position.result},actions:[]};}
 async function position(payload){return local.position(payload);}
 function capture(){for(const n of doc.nodes){const a=nodeAnalysis(n);if(a)shown.set(n.id,a);}}
@@ -316,6 +317,56 @@ async function finalizePosition(payload){
   state_id=createHash('sha256').update(canonical).digest('hex');
  }
  return {...payload,state_id};
+}
+
+async function recomputePositionWithKomi(pos,komi){
+ let result=pos.result?{winner:pos.result.winner,reason:pos.result.reason}:null;
+ if(result?.reason==='pass_score'){
+  const t=territory(pos.board),first=t.filter(x=>x===1).length,second=t.filter(x=>x===2).length;
+  result={winner:first-second>komi?'first':'second',reason:'pass_score'};
+ }
+ const s={board:pos.board.slice(),side_to_move:pos.side_to_move,previous_move_was_pass:Boolean(pos.previous_move_was_pass),komi,result,ruleset_version:pos.ruleset_version||doc?.ruleset_version||'gk-v2.2'};
+ return finalizePosition(positionPayload(s));
+}
+
+async function setKomi(rawValue){
+ if(!doc)return;
+ const currentKomi=Number(doc.setup?.komi??KOMI_DEFAULT);
+ const nextKomi=normalizeKomi(rawValue,{fallback:currentKomi});
+ if(nextKomi===currentKomi){renderSettings();return;}
+ const cur=active();
+ const prevKind=analysisKind;
+ const shouldReanalyze=pendingKomiReanalyze||Boolean(visibleAnalysis()||cur?.analysis||(analyzing&&prevKind!=='ponder'));
+ cancel();
+ pendingKomiReanalyze=shouldReanalyze;
+ const epoch=controls.epoch,study=doc,readingRef=reading;
+ doc.setup={...doc.setup,komi:nextKomi};
+ if(readingRef)readingRef.doc.setup=doc.setup;
+ const updatedDocPositions=await Promise.all(study.nodes.map(n=>recomputePositionWithKomi(n.position,nextKomi)));
+ const updatedReadingPositions=readingRef?await Promise.all(readingRef.doc.nodes.map(n=>recomputePositionWithKomi(n.position,nextKomi))):null;
+ if(study!==doc||epoch!==controls.epoch)return;
+ pendingKomiReanalyze=false;
+ for(let i=0;i<study.nodes.length;i++){
+  study.nodes[i].position=updatedDocPositions[i];
+  study.nodes[i].analysis=null;
+ }
+ if(readingRef&&reading===readingRef&&updatedReadingPositions){
+  for(let i=0;i<readingRef.doc.nodes.length;i++){
+   readingRef.doc.nodes[i].position=updatedReadingPositions[i];
+   readingRef.doc.nodes[i].analysis=null;
+  }
+ }
+ shown.clear();onceNode=null;
+ save();render();
+ const nowActive=active();
+ if(nowActive&&!moving&&!batching&&modelAvailable()&&!nowActive.position?.result){
+  const aiTurn=currentAiTurn(nowActive);
+  if(aiTurn||settings.analysisPinned||controls.anyContinuous()||shouldReanalyze){
+   run(()=>startAnalysis({ai:aiTurn,kind:aiTurn?'ai':(settings.analysisPinned?'pinned':'once'),forceNonLeaf:aiTurn&&!isLeafNode(doc,nowActive.id)}));
+  }else if(!isReading()&&placeMode==='alternate'){
+   schedule();
+  }
+ }
 }
 
 async function handleBoardClick(cell){
@@ -682,6 +733,21 @@ function renderSettings(){
  for(const s of SIDES){
   setSwitch(`continuous-${s}`,controls.continuous[s]);
   if($(`continuous-${s}-tag`))$(`continuous-${s}-tag`).hidden=!controls.aiSide[s];
+ }
+
+ // 2.34 덤 (빨간 성 보정)
+ const komiVal=Number(doc?.setup?.komi??KOMI_DEFAULT);
+ if($('analysis-komi-value')&&document.activeElement!==$('analysis-komi-value'))$('analysis-komi-value').value=String(komiVal);
+ const komiPresets=$('analysis-komi-presets');
+ if(komiPresets){
+  for(const btn of (komiPresets.children||[])){
+   const activeKomi=Number(btn.dataset?.komi)===komiVal;
+   btn.classList?.toggle?.('active',activeKomi);
+   btn.setAttribute?.('aria-pressed',String(activeKomi));
+  }
+ }
+ if($('analysis-komi-hint')){
+  $('analysis-komi-hint').textContent=`새 대국 없이 현재 기보의 덤(${komiVal}집)을 바꿔 바로 다시 분석합니다.`;
  }
 
  // 2.35 탐색 알고리즘 (PUCT / Gumbel SH)
@@ -1082,6 +1148,13 @@ for(const n of [1,2,4,8]){
   applySearchOptionChange(()=>{settings.d4Samples=n;});
  });
 }
+// In-place Komi adjustment inside Analysis Controls
+for(const [id,delta] of [['analysis-komi-minus-1',-1],['analysis-komi-minus-half',-0.5],['analysis-komi-plus-half',0.5],['analysis-komi-plus-1',1]]){
+ $(id)?.addEventListener('click',()=>run(()=>setKomi(Number(doc?.setup?.komi??KOMI_DEFAULT)+delta)));
+}
+$('analysis-komi-value')?.addEventListener('change',()=>run(()=>setKomi($('analysis-komi-value').value)));
+$('analysis-komi-value')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault?.();run(()=>setKomi($('analysis-komi-value').value));}});
+$('analysis-komi-presets')?.addEventListener('click',e=>{const btn=e.target?.closest?.('button[data-komi]');if(btn)run(()=>setKomi(btn.dataset.komi));});
 
 // 3. 시각화 스택 버튼 및 고정 토글
 const VIS_KEYS=[

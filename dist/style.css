@@ -579,3 +579,17 @@ html[data-theme="dark"] .kingdom-board .candidate-dot.gumbel.proven-loss{fill:#4
 html[data-theme="dark"] .d4-num-box{background:#1e293b;border-color:#334155}
 html[data-theme="dark"] .d4-control-row input[type="range"]{accent-color:#2dd4bf}
 html[data-theme="dark"] .preset-btn.active{background:#134e4a;border-color:#2dd4bf;color:#ccfbf1}
+
+/* Analysis Komi Control */
+.komi-control-row{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.komi-step-btn{padding:6px 7px;min-width:38px;font-size:11px;font-weight:700;background:#f0f3f6;border:1px solid #dce2e8;border-radius:7px;color:#334155;font-variant-numeric:tabular-nums;white-space:nowrap}
+.komi-step-btn:hover:not(:disabled){background:#e3e9ef}
+.komi-input-box{flex:1;min-width:0;display:flex;align-items:center;border:1px solid #d4dce4;border-radius:8px;background:#fff;padding:5px 8px;gap:4px}
+.komi-input-box input{flex:1;min-width:0;width:100%;border:none;font-size:14px;font-weight:750;text-align:right;background:transparent;color:var(--ink);font-variant-numeric:tabular-nums}
+.komi-input-box input:focus{outline:none}
+.komi-input-box .unit-label{font-size:11px;font-weight:600;color:#788896;white-space:nowrap}
+html[data-theme="dark"] .komi-step-btn{background:#1e293b;border-color:#334155;color:#cbd5e1}
+html[data-theme="dark"] .komi-step-btn:hover:not(:disabled){background:#334155;color:#f8fafc}
+html[data-theme="dark"] .komi-input-box{background:#0f172a;border-color:#334155}
+html[data-theme="dark"] .komi-input-box input{background:transparent;border:none;color:#f1f5f9}
+html[data-theme="dark"] .komi-input-box .unit-label{color:#94a3b8}
